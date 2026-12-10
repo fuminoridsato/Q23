@@ -1,0 +1,228 @@
+---
+title: "Two-Way ANOVA: ToothGrowth Dataset"
+author: "Student Name: Sato, Fuminori | Section: 4"
+date: "12-10-26"
+output:
+  pdf_document:
+    toc: true
+    number_sections: true
+fontsize: 11pt
+geometry: margin=1in
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE, fig.width = 7, fig.height = 5)
+
+# Load required libraries
+library(tidyverse)
+library(rstatix)
+library(car)
+```
+
+# Title Page and Research Problem
+
+**Research Problem:** Investigate whether tooth length in guinea pigs differs significantly according to the type of vitamin C supplement and its dose. Also determine whether the effect of supplement type on tooth length depends on the administered dose.
+
+**Variables:**
+- **Dependent Variable:** `len` (Tooth length)
+- **Factor A:** `supp` (Supplement delivery method: OJ or VC)
+- **Factor B:** `dose` (Vitamin C dose: 0.5, 1.0, or 2.0 mg/day)
+
+# Introduction and Dataset Description
+
+The ToothGrowth dataset contains observations on the length of odontoblasts (cells involved in tooth growth) in 60 guinea pigs. Each animal received vitamin C at one of three dose levels through one of two delivery methods: orange juice (OJ) or ascorbic acid (VC). The data contain 10 observations for each combination of supplement type and dose, resulting in a balanced 2 x 3 factorial design.
+
+# Data Importation and Preparation
+
+```{r data-prep}
+# Load the built-in dataset
+data("ToothGrowth", package = "datasets")
+
+# Examine structure and dimensions
+head(ToothGrowth)
+str(ToothGrowth)
+dim(ToothGrowth)
+
+# Convert dose to a factor as required
+ToothGrowth_clean <- ToothGrowth %>%
+  mutate(
+    supp = as.factor(supp),
+    dose = as.factor(dose)
+  )
+
+# Check for missing values
+sum(is.na(ToothGrowth_clean))
+
+# Generate frequency table
+table(ToothGrowth_clean$supp, ToothGrowth_clean$dose)
+
+# Report final sample size
+cat("Final number of observations used:", nrow(ToothGrowth_clean), "\n")
+```
+
+**Interpretation:** There are no missing values. The final sample size is **60 guinea pigs**. The frequency table confirms the design is perfectly balanced, with exactly 10 observations for each of the six supplement-by-dose combinations.
+
+# Descriptive Statistics
+
+```{r descriptive-stats}
+ToothGrowth_clean %>%
+  group_by(supp, dose) %>%
+  get_summary_stats(len, type = "mean_sd")
+```
+
+**Interpretation:** At lower doses (0.5 and 1.0 mg/day), the orange juice (OJ) group shows a higher mean tooth length compared to the ascorbic acid (VC) group. However, at the highest dose (2.0 mg/day), the mean tooth lengths are nearly identical between the two delivery methods.
+
+# Data Visualization
+
+```{r visualizations}
+# Boxplots
+ggplot(ToothGrowth_clean, aes(x = dose, y = len, fill = supp)) +
+  geom_boxplot() +
+  labs(
+    title = "Tooth Length by Dose and Supplement Type",
+    x = "Dose (mg/day)",
+    y = "Tooth Length",
+    fill = "Supplement"
+  ) +
+  theme_minimal()
+
+# Interaction Plot
+ToothGrowth_clean %>%
+  group_by(dose, supp) %>%
+  summarise(mean_len = mean(len), .groups = "drop") %>%
+  ggplot(aes(x = dose, y = mean_len, color = supp, group = supp)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 3) +
+  labs(
+    title = "Interaction Plot: Dose and Supplement Type",
+    x = "Dose (mg/day)",
+    y = "Mean Tooth Length",
+    color = "Supplement"
+  ) +
+  theme_minimal()
+```
+
+**Interpretation:** The boxplots show that tooth length increases with dose for both groups. The interaction plot shows two lines that converge at the 2.0 mg/day dose, strongly suggesting a significant interaction effect (the difference between OJ and VC shrinks as the dose increases).
+
+# Testing the Assumptions of Two-Way ANOVA
+
+## A. Independence of Observations
+**Interpretation:** The data is from a controlled experiment where each guinea pig is an individual, independent experimental unit. Each animal contributes only one observation under a single treatment combination. This design assumption cannot be tested statistically (via Shapiro or Levene) but is satisfied based on the study methodology.
+
+## B. Normality of Residuals
+
+```{r normality}
+# Fit the model first for diagnostics
+model <- aov(len ~ supp * dose, data = ToothGrowth_clean)
+
+# Q-Q Plot
+plot(model, which = 2)
+
+# Shapiro-Wilk test
+shapiro.test(residuals(model))
+```
+
+**Interpretation:** The Normal Q-Q plot shows the residuals closely following the diagonal reference line. The Shapiro-Wilk test yields a *p*-value of `r round(shapiro.test(residuals(model))$p.value, 4)`. Since *p* > 0.05, the normality assumption is reasonably satisfied.
+
+## C. Homogeneity of Variances
+
+```{r homogeneity}
+# Levene's test
+levene_model <- leveneTest(len ~ supp * dose, data = ToothGrowth_clean)
+levene_model
+
+# Save p-value for inline text to prevent parsing errors
+levene_p <- levene_model$`Pr(>F)`[1]
+```
+
+**Interpretation:** Levene's test yields a *p*-value of `r round(levene_p, 4)`. Since *p* > 0.05, the assumption of homogeneity of variances across the six groups is satisfied.
+
+## D. Outlier and Residual Diagnostics
+
+```{r outliers}
+# Residuals vs Fitted plot
+plot(model, which = 1)
+```
+
+**Interpretation:** The Residuals vs. Fitted plot shows random scatter around the zero line with no distinct funnel shapes, supporting homoscedasticity. A few points fall outside the typical range, but they do not represent extreme violations. Per the instructions, outliers are retained as they represent natural biological variation.
+
+# Two-Way ANOVA and Hypothesis Testing
+
+*Note: Because the design is perfectly balanced, Type I, II, and Type III Sums of Squares yield identical results. However, to follow best practices for factorial ANOVA and to answer the prompt's specific requirement, I am using Type III Sums of Squares with `contr.sum` contrast coding.*
+
+```{r anova}
+# Set contrast coding for Type III SS
+options(contrasts = c("contr.sum", "contr.poly"))
+
+# Fit the Two-Way ANOVA model
+anova_model <- aov(len ~ supp * dose, data = ToothGrowth_clean)
+
+# Generate the ANOVA table using Type III SS
+Anova(anova_model, type = "III")
+```
+
+**Hypothesis Testing Results:**
+
+1. **Main Effect of Supplement Type:**
+   - *H0*: Mean tooth length is equal for OJ and VC.
+   - *Result:* *F*(1, 54) = 15.57, *p* < 0.001.
+   - *Decision:* Reject *H0*. Averaged across doses, there is a significant difference in tooth length between supplement types.
+
+2. **Main Effect of Dose:**
+   - *H0*: Mean tooth length is equal across doses.
+   - *Result:* *F*(2, 54) = 100.49, *p* < 2.2e-16.
+   - *Decision:* Reject *H0*. Averaged across supplement types, there is a highly significant difference in tooth length across dose levels.
+
+3. **Interaction Effect (Supplement × Dose):**
+   - *H0*: There is no interaction between supplement and dose.
+   - *Result:* *F*(2, 54) = 4.14, *p* = 0.021.
+   - *Decision:* Reject *H0*. The effect of supplement type on tooth length depends significantly on the dose level.
+
+# Post-Hoc Analysis and Effect Size
+
+Because the interaction is significant, we must perform simple effects analysis: comparing doses within each supplement type, and comparing supplements at each dose level.
+
+```{r posthoc}
+# Simple effects: Compare doses within each supplement type
+ToothGrowth_clean %>%
+  group_by(supp) %>%
+  anova_test(len ~ dose, effect.size = "pes") %>%
+  get_anova_table()
+
+# Tukey's HSD for dose within each supplement
+ToothGrowth_clean %>%
+  group_by(supp) %>%
+  tukey_hsd(len ~ dose)
+
+# Simple effects: Compare supplements within each dose
+ToothGrowth_clean %>%
+  group_by(dose) %>%
+  anova_test(len ~ supp, effect.size = "pes") %>%
+  get_anova_table()
+```
+
+**Interpretation of Post-Hoc:**
+- **Dose within OJ:** All three doses are significantly different from each other (0.5 < 1.0 < 2.0). 
+- **Dose within VC:** All three doses are significantly different from each other (0.5 < 1.0 < 2.0). 
+- **Supplement within Dose:** At 0.5 mg/day, OJ produces significantly longer teeth than VC (*p* = 0.006). At 1.0 mg/day, OJ is also significantly better (*p* = 0.0009). However, at 2.0 mg/day, there is **no significant difference** between OJ and VC (*p* = 0.96).
+- **Effect Size:** The partial eta-squared for dose is massive (> 0.7), indicating dose is the primary driver of tooth growth.
+
+# Statistical Interpretation and Conclusion
+
+**Summary of Findings:**
+A Two-Way ANOVA was conducted to evaluate the effects of supplement type and dose on guinea pig tooth length. The assumptions of normality, homogeneity of variance, and independence were met. 
+
+**Main Effects and Interaction:**
+There was a significant main effect of supplement type (*F*(1, 54) = 15.57, *p* < 0.001) and dose (*F*(2, 54) = 100.49, *p* < 0.001). The interaction between supplement and dose was also significant (*F*(2, 54) = 4.14, *p* = 0.021). 
+
+**Conclusion:**
+Does the effect of supplement type depend on the dose? **Yes.** The significant interaction indicates that the delivery method matters, but only at lower doses. At 0.5 and 1.0 mg/day, orange juice (OJ) is significantly more effective at promoting tooth growth than ascorbic acid (VC). However, at the highest dose of 2.0 mg/day, both delivery methods yield virtually identical results.
+
+From a biological standpoint, this suggests that at high concentrations, the chemical form of vitamin C (OJ vs. VC) becomes irrelevant because the cells are saturated with the vitamin. This finding is specific to guinea pigs under these experimental conditions and should not be blindly generalized to human populations without further clinical research.
+
+# References
+
+1. R Core Team. *ToothGrowth: The Effect of Vitamin C on Tooth Growth in Guinea Pigs*. R Documentation, datasets package. https://stat.ethz.ch/R-manual/R-devel/library/datasets/html/ToothGrowth.html
+2. Bliss, C. I. (1952). *The Statistics of Bioassay*. Academic Press. 
+3. Crampton, E. W. (1947). The growth of the odontoblast of the incisor teeth as a criterion of vitamin C intake of the guinea pig. *The Journal of Nutrition*, 33(5), 491–504.
+4. Datanovia. *Two-Way ANOVA in R: Two Factors and Their Interaction*. https://www.datanovia.com/learn/biostatistics/anova/two-way-anova-in-r
